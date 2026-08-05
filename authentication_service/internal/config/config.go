@@ -9,12 +9,14 @@ import (
 )
 
 type Config struct {
-	Port   string
-	AppEnv string
-	DBPath string
+	Port     string
+	AppEnv   string
+	DBPath   string
+	GrpcPort string
 
-	JWT   JWTConfig
-	Email EmailConfig
+	JWT      JWTConfig
+	Email    EmailConfig
+	RabbitMQ RabbitMQConfig
 }
 
 type JWTConfig struct {
@@ -32,15 +34,23 @@ type EmailConfig struct {
 	From     string
 }
 
+type RabbitMQConfig struct {
+	Host     string
+	Port     string
+	Username string
+	Password string
+}
+
 func LoadConfig() *Config {
 	if err := godotenv.Load(); err != nil {
 		log.Println("No .env file found, using environment variables")
 	}
 
 	return &Config{
-		Port:   getEnv("PORT", "8080"),
-		AppEnv: getEnv("APP_ENV", "local"),
-		DBPath: getEnv("DB_PATH", "./auth.db"),
+		Port:     getEnv("PORT", "8080"),
+		AppEnv:   getEnv("APP_ENV", "local"),
+		DBPath:   getEnv("DB_PATH", "./auth.db"),
+		GrpcPort: getEnv("GRPC_PORT", ":50051"),
 		JWT: JWTConfig{
 			SecretKey:     getEnv("JWT_SECRET", "your-super-secret-key-change-in-production"),
 			AccessExpiry:  parseDuration(getEnv("JWT_ACCESS_EXPIRY", "24h")),
@@ -53,6 +63,12 @@ func LoadConfig() *Config {
 			Username: getEnv("SMTP_USERNAME", ""),
 			Password: getEnv("SMTP_PASSWORD", ""),
 			From:     getEnv("SMTP_FROM", ""),
+		},
+		RabbitMQ: RabbitMQConfig{
+			Host:     getEnv("RABBITMQ_HOST", "localhost"),
+			Port:     getEnv("RABBITMQ_PORT", "5672"),
+			Username: getEnv("RABBITMQ_USERNAME", "guest"),
+			Password: getEnv("RABBITMQ_PASSWORD", "guest"),
 		},
 	}
 }
