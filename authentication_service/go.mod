@@ -10,7 +10,10 @@ require (
 	github.com/mattn/go-sqlite3 v1.14.49
 	github.com/rabbitmq/amqp091-go v1.13.0
 	golang.org/x/crypto v0.54.0
+	shared v0.0.0
 )
+
+replace shared => ../shared
 
 require (
 	github.com/bytedance/gopkg v0.1.4 // indirect

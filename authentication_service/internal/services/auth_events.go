@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"authentication_service/internal/rabbitmq"
-	"authentication_service/shared/events"
+	"shared/events"
 )
 
 type EventService struct {
