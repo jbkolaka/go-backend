@@ -1,4 +1,4 @@
-package service
+package services
 
 import (
 	"context"
@@ -21,9 +21,10 @@ type AuthService struct {
 	SessionSvc       *SessionService
 	VerificationSvc  *VerificationService
 	PasswordResetSvc *PasswordResetService
+	EventService     *EventService
 }
 
-func NewAuthService(db *sql.DB) *AuthService {
+func NewAuthService(db *sql.DB, eventService *EventService) *AuthService {
 	emailService := email.NewService()
 	return &AuthService{
 		DB:               db,
@@ -32,9 +33,11 @@ func NewAuthService(db *sql.DB) *AuthService {
 		SessionSvc:       NewSessionService(db),
 		VerificationSvc:  NewVerificationService(db, emailService),
 		PasswordResetSvc: NewPasswordResetService(db, emailService),
+		EventService:     eventService,
 	}
 }
 
+// Helper functions
 func hashPassword(password string) (string, error) {
 	hashed, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -51,11 +54,11 @@ func checkPassword(hashed, plain string) error {
 	return nil
 }
 
-// RegisterUser - REST method
-func (s *AuthService) RegisterUser(email, password, firstName, lastName, number, role, avatar string) (int64, string, error) {
-	log.Printf("RegisterUser called with email: %s", email)
+// RegisterUser - POST (create user)
+func (s *AuthService) RegisterUser(emailAddr, password, firstName, lastName, number, role, avatar string) (int64, string, error) {
+	log.Printf("RegisterUser called with email: %s", emailAddr)
 
-	if err := ValidateEmail(email); err != nil {
+	if err := ValidateEmail(emailAddr); err != nil {
 		return 0, "", err
 	}
 	if err := ValidatePassword(password); err != nil {
@@ -63,7 +66,7 @@ func (s *AuthService) RegisterUser(email, password, firstName, lastName, number,
 	}
 
 	var existingID int64
-	err := s.DB.QueryRow("SELECT id FROM users WHERE email = ?", strings.ToLower(email)).Scan(&existingID)
+	err := s.DB.QueryRow("SELECT id FROM users WHERE email = ?", strings.ToLower(emailAddr)).Scan(&existingID)
 	if err == nil {
 		return 0, "", errors.New("email already registered")
 	} else if err != sql.ErrNoRows {
@@ -85,7 +88,7 @@ func (s *AuthService) RegisterUser(email, password, firstName, lastName, number,
 	result, err := tx.Exec(
 		`INSERT INTO users (email, first_name, last_name, phone_number, password, role, avatar, is_verified, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		strings.ToLower(email), firstName, lastName, number, hashedPassword, role, avatar, 0, now, now)
+		strings.ToLower(emailAddr), firstName, lastName, number, hashedPassword, role, avatar, 0, now, now)
 	if err != nil {
 		return 0, "", fmt.Errorf("failed to insert user: %v", err)
 	}
@@ -104,28 +107,37 @@ func (s *AuthService) RegisterUser(email, password, firstName, lastName, number,
 	if err != nil {
 		log.Printf("Failed to generate OTP: %v", err)
 	} else {
-		if err := s.VerificationSvc.StoreOTP(ctx, userID, email, otp); err != nil {
+		if err := s.VerificationSvc.StoreOTP(ctx, userID, emailAddr, otp); err != nil {
 			log.Printf("Failed to store OTP: %v", err)
 		} else {
-			if err := s.EmailService.SendVerificationEmail(email, otp); err != nil {
+			if err := s.EmailService.SendVerificationEmail(emailAddr, otp); err != nil {
 				log.Printf("Failed to send verification email: %v", err)
 			}
 		}
 	}
 
+	// Publish event
+	if s.EventService != nil {
+		go func() {
+			if err := s.EventService.PublishUserRegistered(context.Background(), userID, emailAddr, firstName, lastName); err != nil {
+				log.Printf("Failed to publish user.registered event: %v", err)
+			}
+		}()
+	}
+
 	return userID, "User registered. Please verify your email with the OTP sent to your email.", nil
 }
 
-// VerifyEmail - REST method
-func (s *AuthService) VerifyEmail(email, otp string) (bool, string, string, string, error) {
-	log.Printf("VerifyEmail called for email: %s", email)
+// VerifyEmail - POST (verify email with OTP)
+func (s *AuthService) VerifyEmail(emailAddr, otp string) (bool, string, string, string, error) {
+	log.Printf("VerifyEmail called for email: %s", emailAddr)
 
-	if email == "" || otp == "" {
+	if emailAddr == "" || otp == "" {
 		return false, "", "", "", errors.New("email and OTP are required")
 	}
 
 	ctx := context.Background()
-	userID, err := s.VerificationSvc.VerifyOTP(ctx, email, otp)
+	userID, err := s.VerificationSvc.VerifyOTP(ctx, emailAddr, otp)
 	if err != nil {
 		return false, "", "", "", err
 	}
@@ -134,13 +146,22 @@ func (s *AuthService) VerifyEmail(email, otp string) (bool, string, string, stri
 		return false, "", "", "", err
 	}
 
-	var emailAddr, firstName string
-	s.DB.QueryRow("SELECT email, first_name FROM users WHERE id = ?", userID).Scan(&emailAddr, &firstName)
+	var emailAddress, firstName string
+	s.DB.QueryRow("SELECT email, first_name FROM users WHERE id = ?", userID).Scan(&emailAddress, &firstName)
 	if err == nil {
-		s.EmailService.SendWelcomeEmail(emailAddr, firstName)
+		s.EmailService.SendWelcomeEmail(emailAddress, firstName)
 	}
 
-	accessToken, refreshToken, err := s.JWTService.GenerateTokens(userID, emailAddr, "user")
+	// Publish event
+	if s.EventService != nil {
+		go func() {
+			if err := s.EventService.PublishUserVerified(context.Background(), userID, emailAddress); err != nil {
+				log.Printf("Failed to publish user.verified event: %v", err)
+			}
+		}()
+	}
+
+	accessToken, refreshToken, err := s.JWTService.GenerateTokens(userID, emailAddress, "user")
 	if err != nil {
 		return true, "Email verified successfully. Please login.", "", "", nil
 	}
@@ -148,54 +169,54 @@ func (s *AuthService) VerifyEmail(email, otp string) (bool, string, string, stri
 	return true, "Email verified successfully", accessToken, refreshToken, nil
 }
 
-// ResendVerificationOTP - REST method
-func (s *AuthService) ResendVerificationOTP(email string) error {
-	log.Printf("ResendVerificationOTP called for email: %s", email)
+// ResendVerificationOTP - POST (resend OTP)
+func (s *AuthService) ResendVerificationOTP(emailAddr string) error {
+	log.Printf("ResendVerificationOTP called for email: %s", emailAddr)
 
-	if email == "" {
+	if emailAddr == "" {
 		return errors.New("email is required")
 	}
 
 	ctx := context.Background()
-	otp, err := s.VerificationSvc.ResendOTP(ctx, email)
+	otp, err := s.VerificationSvc.ResendOTP(ctx, emailAddr)
 	if err != nil {
 		return err
 	}
 
-	if err := s.EmailService.SendVerificationEmail(email, otp); err != nil {
+	if err := s.EmailService.SendVerificationEmail(emailAddr, otp); err != nil {
 		log.Printf("Failed to send verification email: %v", err)
 	}
 
 	return nil
 }
 
-// ForgotPassword - REST method
-func (s *AuthService) ForgotPassword(email string) error {
-	log.Printf("ForgotPassword called for email: %s", email)
+// ForgotPassword - POST (request password reset)
+func (s *AuthService) ForgotPassword(emailAddr string) error {
+	log.Printf("ForgotPassword called for email: %s", emailAddr)
 
-	if email == "" {
+	if emailAddr == "" {
 		return errors.New("email is required")
 	}
 
 	ctx := context.Background()
-	otp, err := s.PasswordResetSvc.CreateRequest(ctx, email)
+	otp, err := s.PasswordResetSvc.CreateRequest(ctx, emailAddr)
 	if err != nil {
 		// Don't reveal if user exists or not for security
 		return nil
 	}
 
-	if err := s.EmailService.SendPasswordResetEmail(email, otp); err != nil {
+	if err := s.EmailService.SendPasswordResetEmail(emailAddr, otp); err != nil {
 		log.Printf("Failed to send password reset email: %v", err)
 	}
 
 	return nil
 }
 
-// ResetPassword - REST method
-func (s *AuthService) ResetPassword(email, otp, newPassword string) error {
-	log.Printf("ResetPassword called for email: %s", email)
+// ResetPassword - PUT (update password)
+func (s *AuthService) ResetPassword(emailAddr, otp, newPassword string) error {
+	log.Printf("ResetPassword called for email: %s", emailAddr)
 
-	if email == "" || otp == "" || newPassword == "" {
+	if emailAddr == "" || otp == "" || newPassword == "" {
 		return errors.New("email, OTP, and new password are required")
 	}
 
@@ -204,7 +225,7 @@ func (s *AuthService) ResetPassword(email, otp, newPassword string) error {
 	}
 
 	ctx := context.Background()
-	userID, err := s.PasswordResetSvc.ValidateOTP(ctx, email, otp)
+	userID, err := s.PasswordResetSvc.ValidateOTP(ctx, emailAddr, otp)
 	if err != nil {
 		return err
 	}
@@ -213,16 +234,16 @@ func (s *AuthService) ResetPassword(email, otp, newPassword string) error {
 		return err
 	}
 
-	var emailAddr string
-	s.DB.QueryRow("SELECT email FROM users WHERE id = ?", userID).Scan(&emailAddr)
+	var emailAddress string
+	s.DB.QueryRow("SELECT email FROM users WHERE id = ?", userID).Scan(&emailAddress)
 	if err == nil {
-		s.EmailService.SendPasswordChangedEmail(emailAddr)
+		s.EmailService.SendPasswordChangedEmail(emailAddress)
 	}
 
 	return nil
 }
 
-// LoginUser - REST method
+// LoginUser - POST (authenticate user)
 func (s *AuthService) LoginUser(username, password string) (string, string, int64, error) {
 	log.Printf("LoginUser called for username: %s", username)
 
@@ -230,13 +251,13 @@ func (s *AuthService) LoginUser(username, password string) (string, string, int6
 		return "", "", 0, errors.New("username and password cannot be empty")
 	}
 
-	var storedPassword, email, role string
+	var storedPassword, emailAddr, role string
 	var userID int64
 	var isVerified bool
 
 	err := s.DB.QueryRow(
 		"SELECT id, email, password, role, is_verified FROM users WHERE email = ?",
-		strings.ToLower(username)).Scan(&userID, &email, &storedPassword, &role, &isVerified)
+		strings.ToLower(username)).Scan(&userID, &emailAddr, &storedPassword, &role, &isVerified)
 
 	if err == sql.ErrNoRows {
 		return "", "", 0, errors.New("invalid email/username or password")
@@ -251,7 +272,16 @@ func (s *AuthService) LoginUser(username, password string) (string, string, int6
 		return "", "", 0, errors.New("invalid email/username or password")
 	}
 
-	accessToken, refreshToken, err := s.JWTService.GenerateTokens(userID, email, role)
+	// Publish event
+	if s.EventService != nil {
+		go func() {
+			if err := s.EventService.PublishUserLoggedIn(context.Background(), userID, emailAddr); err != nil {
+				log.Printf("Failed to publish user.logged_in event: %v", err)
+			}
+		}()
+	}
+
+	accessToken, refreshToken, err := s.JWTService.GenerateTokens(userID, emailAddr, role)
 	if err != nil {
 		return "", "", 0, errors.New("failed to generate authentication tokens")
 	}
@@ -265,7 +295,7 @@ func (s *AuthService) LoginUser(username, password string) (string, string, int6
 	return accessToken, refreshToken, userID, nil
 }
 
-// ValidateToken - REST method
+// ValidateToken - POST (validate token)
 func (s *AuthService) ValidateToken(token string) (bool, int64, error) {
 	log.Printf("ValidateToken called")
 
@@ -281,7 +311,7 @@ func (s *AuthService) ValidateToken(token string) (bool, int64, error) {
 	return true, claims.UserID, nil
 }
 
-// RefreshToken - REST method
+// RefreshToken - POST (refresh token)
 func (s *AuthService) RefreshToken(refreshToken string) (string, string, error) {
 	log.Printf("RefreshToken called")
 
@@ -320,7 +350,7 @@ func (s *AuthService) RefreshToken(refreshToken string) (string, string, error) 
 	return newAccessToken, newRefreshToken, nil
 }
 
-// Logout - REST method
+// Logout - POST (logout user)
 func (s *AuthService) Logout(token string) error {
 	log.Printf("Logout called")
 

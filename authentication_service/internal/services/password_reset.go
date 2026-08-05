@@ -1,4 +1,4 @@
-package service
+package services
 
 import (
 	"context"
@@ -22,6 +22,7 @@ func NewPasswordResetService(db *sql.DB, emailService *email.Service) *PasswordR
 	}
 }
 
+// CreateRequest creates a password reset request
 func (p *PasswordResetService) CreateRequest(ctx context.Context, emailAddr string) (string, error) {
 	var userID int64
 	var isVerified bool
@@ -54,6 +55,7 @@ func (p *PasswordResetService) CreateRequest(ctx context.Context, emailAddr stri
 	return otp, nil
 }
 
+// ValidateOTP validates the reset OTP
 func (p *PasswordResetService) ValidateOTP(ctx context.Context, emailAddr, otp string) (int64, error) {
 	var userID int64
 	var storedOTP string
@@ -82,6 +84,7 @@ func (p *PasswordResetService) ValidateOTP(ctx context.Context, emailAddr, otp s
 	return userID, nil
 }
 
+// ResetPassword updates the user's password
 func (p *PasswordResetService) ResetPassword(ctx context.Context, userID int64, newPassword string) error {
 	hashedPassword, err := hashPassword(newPassword)
 	if err != nil {
@@ -103,4 +106,28 @@ func (p *PasswordResetService) ResetPassword(ctx context.Context, userID int64, 
 		return fmt.Errorf("failed to update password: %v", err)
 	}
 	return tx.Commit()
+}
+
+// StoreOTP stores a password reset OTP (alias for CreateRequest)
+func (p *PasswordResetService) StoreOTP(ctx context.Context, userID int64, emailAddr, otp string) error {
+	otpExpiry := time.Now().Add(15 * time.Minute)
+	_, err := p.DB.ExecContext(ctx, "DELETE FROM password_resets WHERE user_id = ?", userID)
+	if err != nil {
+		return err
+	}
+	_, err = p.DB.ExecContext(ctx,
+		"INSERT INTO password_resets (user_id, email, otp, otp_expires_at, created_at) VALUES (?, ?, ?, ?, ?)",
+		userID, strings.ToLower(emailAddr), otp, otpExpiry, time.Now())
+	return err
+}
+
+// VerifyOTP verifies a password reset OTP
+func (p *PasswordResetService) VerifyOTP(ctx context.Context, emailAddr, otp string) (int64, error) {
+	return p.ValidateOTP(ctx, emailAddr, otp)
+}
+
+// DeleteOTP deletes a used OTP
+func (p *PasswordResetService) DeleteOTP(ctx context.Context, emailAddr string) error {
+	_, err := p.DB.ExecContext(ctx, "DELETE FROM password_resets WHERE email = ?", strings.ToLower(emailAddr))
+	return err
 }

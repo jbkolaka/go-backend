@@ -44,7 +44,13 @@ type ValidateTokenRequest struct {
 	Token string `json:"token" binding:"required"`
 }
 
-// Response Models
+type UpdateProfileRequest struct {
+	FirstName   string `json:"first_name"`
+	LastName    string `json:"last_name"`
+	PhoneNumber string `json:"phone_number"`
+	Avatar      string `json:"avatar"`
+}
+
 type AuthResponse struct {
 	Token        string `json:"token"`
 	RefreshToken string `json:"refresh_token"`
@@ -73,7 +79,6 @@ type SuccessResponse struct {
 	Message string `json:"message"`
 }
 
-// Database Models
 type User struct {
 	ID          int64     `json:"id"`
 	Email       string    `json:"email"`
@@ -86,32 +91,4 @@ type User struct {
 	IsVerified  bool      `json:"is_verified"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
-}
-
-type Session struct {
-	ID        int64     `json:"id"`
-	UserID    int64     `json:"user_id"`
-	Token     string    `json:"token"`
-	ExpiresAt time.Time `json:"expires_at"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-type EmailVerification struct {
-	ID           int64     `json:"id"`
-	UserID       int64     `json:"user_id"`
-	Email        string    `json:"email"`
-	OTP          string    `json:"otp"`
-	OTPExpiresAt time.Time `json:"otp_expires_at"`
-	Verified     bool      `json:"verified"`
-	CreatedAt    time.Time `json:"created_at"`
-}
-
-type PasswordReset struct {
-	ID           int64     `json:"id"`
-	UserID       int64     `json:"user_id"`
-	Email        string    `json:"email"`
-	OTP          string    `json:"otp"`
-	OTPExpiresAt time.Time `json:"otp_expires_at"`
-	Used         bool      `json:"used"`
-	CreatedAt    time.Time `json:"created_at"`
 }

@@ -103,9 +103,3 @@ func migrate(db *sql.DB) error {
 func (d *Database) Close() error {
 	return d.DB.Close()
 }
-
-func (d *Database) GetVersion() (string, error) {
-	var version string
-	err := d.DB.QueryRow("SELECT sqlite_version()").Scan(&version)
-	return version, err
-}

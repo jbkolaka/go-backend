@@ -125,15 +125,3 @@ func (j *JWTService) ValidateRefreshToken(tokenString string) (*CustomClaims, er
 	}
 	return claims, nil
 }
-
-func (j *JWTService) RefreshAccessToken(refreshTokenString string) (string, error) {
-	claims, err := j.ValidateRefreshToken(refreshTokenString)
-	if err != nil {
-		return "", fmt.Errorf("invalid refresh token: %v", err)
-	}
-	accessToken, err := j.generateToken(claims.UserID, claims.Email, claims.Role, AccessToken, j.config.AccessExpiry)
-	if err != nil {
-		return "", fmt.Errorf("failed to generate new access token: %v", err)
-	}
-	return accessToken, nil
-}
